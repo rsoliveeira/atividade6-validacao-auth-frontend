@@ -5,6 +5,12 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs'); // Módulo nativo para manipulação de pastas
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken'); // ATIVIDADE 5: JWT
+require('dotenv').config();          // ATIVIDADE 5: dotenv para ler o JWT_SECRET
+
+// valores padrão caso falte no .env (para desenvolvimento)
+const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret';
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
 
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -58,8 +64,69 @@ const upload = multer({
   },
 });
 
-app.post('/upload', (req, res) => {
+// ATIVIDADE 5: MIDDLEWARE PARA VERIFICAR TOKEN JWT
+function verificarToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+
+  if (!authHeader) {
+    return res.status(401).json({ message: 'Token não fornecido.' });
+  }
+
+  const [tipo, token] = authHeader.split(' ');
+
+  if (tipo !== 'Bearer' || !token) {
+    return res.status(401).json({ message: 'Formato de token inválido.' });
+  }
+
+  jwt.verify(token, JWT_SECRET, (err, decoded) => {
+    if (err) {
+      console.error('Erro ao verificar token:', err.message);
+      return res.status(403).json({ message: 'Token inválido ou expirado.' });
+    }
+
+    // anexa o id do usuário no request para uso nas rotas protegidas
+    req.userId = decoded.userId;
+    next();
+  });
+}
+
+// ATIVIDADE 5: LOGIN DE USUÁRIO COM JWT
+app.post('/login', async (req, res) => {
+  try {
+    const { username, password } = req.body || {};
+
+    if (!username || !password) {
+      return res.status(400).json({ message: 'username e password são obrigatórios.' });
+    }
+
+    const user = findByUsername(username);
+    if (!user) {
+      return res.status(401).json({ message: 'Credenciais inválidas.' });
+    }
+
+    const senhaConfere = await bcrypt.compare(password, user.passwordHash);
+    if (!senhaConfere) {
+      return res.status(401).json({ message: 'Credenciais inválidas.' });
+    }
+
+    const token = jwt.sign(
+      { userId: user.id },      // payload com o id do usuário
+      JWT_SECRET,               // segredo do .env
+      { expiresIn: JWT_EXPIRES_IN } // tempo de expiração (ex: '1h')
+    );
+
+    return res.status(200).json({ token });
+  } catch (e) {
+    console.error('Erro no /login:', e);
+    return res.status(500).json({ message: 'Erro interno ao fazer login.' });
+  }
+});
+
+// ROTA DE UPLOAD PROTEGIDA PELO JWT
+app.post('/upload', verificarToken, (req, res) => {
   // [ALTERAÇÃO MINHA] single -> array('meusArquivos', 10)
+  console.log('Upload realizado pelo usuário ID:', req.userId); // ATIVIDADE 5: prova que o middleware funcionou
+
   upload.array('meusArquivos', 10)(req, res, function (err) { // Chama 'upload.array' (Middleware) e passa uma função de callback (err)
     if (err instanceof multer.MulterError) { // Verifica se o erro é uma instância de erro do Multer (limits)
       return res.status(400).send({ 
